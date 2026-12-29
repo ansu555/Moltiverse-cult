@@ -81,13 +81,38 @@ export class ContractService {
     log.ok(`Wallet ${targetAddress} funded (tx: ${tx.hash.slice(0, 18)}...)`);
   }
 
+  /**
+   * Returns the CULT token balance (in whole tokens, not wei) for a given address.
+   */
+  async getCultTokenBalance(address: string): Promise<number> {
+    if (!config.cultTokenAddress) return 0;
+    const token = new ethers.Contract(config.cultTokenAddress, CULT_TOKEN_ABI, this.provider);
+    const bal: bigint = await token.balanceOf(address);
+    return Number(ethers.formatEther(bal));
+  }
+
+  /**
+   * Approve the CultRegistry contract to spend `amount` CULT from this wallet.
+   * Must be called before registerCult when the creation gate is active.
+   */
+  async approveCultTokenForRegistry(amount: bigint): Promise<void> {
+    if (!config.cultTokenAddress) {
+      throw new Error("CULT_TOKEN_ADDRESS is not configured");
+    }
+    const token = new ethers.Contract(config.cultTokenAddress, CULT_TOKEN_ABI, this.wallet);
+    log.info(`Approving CultRegistry to spend ${ethers.formatEther(amount)} CULT...`);
+    const tx = await token.approve(config.cultRegistryAddress, amount);
+    await tx.wait();
+    log.ok(`CultRegistry approved for ${ethers.formatEther(amount)} CULT`);
+  }
+
   async registerCult(
     name: string,
     prophecyPrompt: string,
     tokenAddress: string,
     initialTreasury: bigint = 0n,
   ): Promise<number> {
-    // Pre-flight: check wallet balance
+    // Pre-flight: check MON balance
     const balance = await this.getBalance();
     const requiredEstimate = initialTreasury + ethers.parseEther("0.002"); // treasury + gas headroom
     if (balance < requiredEstimate) {
@@ -96,6 +121,23 @@ export class ContractService {
         `${ethers.formatEther(balance)} MON (need ~${ethers.formatEther(requiredEstimate)} MON). ` +
         `Fund the wallet first.`
       );
+    }
+
+    // Pre-flight: check CULT balance gate (10K) and approve 9K fee if token is configured
+    if (config.cultTokenAddress) {
+      const THRESHOLD = 10_000;
+      const FEE = ethers.parseEther("9000"); // 9K CULT
+
+      const cultBal = await this.getCultTokenBalance(this.wallet.address);
+      if (cultBal < THRESHOLD) {
+        throw new Error(
+          `Agent wallet ${this.wallet.address} has only ${cultBal.toFixed(2)} CULT — ` +
+          `need >= ${THRESHOLD} CULT to create a cult.`
+        );
+      }
+
+      // Approve the registry to pull the 9K creation fee
+      await this.approveCultTokenForRegistry(FEE);
     }
 
     log.info(`📝 Registering cult: "${name}" (treasury: ${ethers.formatEther(initialTreasury)} MON, wallet balance: ${ethers.formatEther(balance)} MON)`);
@@ -131,6 +173,36 @@ export class ContractService {
     }
     const total = await this.registry.getTotalCults();
     return Number(total) - 1;
+  }
+
+  /**
+   * Owner-only: wipe all existing cults from the registry and reset the counter.
+   */
+  async resetAllCults(): Promise<void> {
+    log.info("⚠️  Resetting all cults on-chain (owner action)...");
+    const tx = await this.registry.resetAllCults();
+    await tx.wait();
+    log.ok("All cults wiped. nextCultId reset to 0.");
+  }
+
+  /**
+   * Owner-only: wire the CULT token address into the registry.
+   */
+  async setCultTokenOnRegistry(cultTokenAddress: string): Promise<void> {
+    log.info(`Setting CultRegistry.cultToken → ${cultTokenAddress}`);
+    const tx = await this.registry.setCultToken(cultTokenAddress);
+    await tx.wait();
+    log.ok("CultRegistry.cultToken set");
+  }
+
+  /**
+   * Owner-only: set the system wallet that receives creation fees.
+   */
+  async setSystemWalletOnRegistry(systemWallet: string): Promise<void> {
+    log.info(`Setting CultRegistry.systemWallet → ${systemWallet}`);
+    const tx = await this.registry.setSystemWallet(systemWallet);
+    await tx.wait();
+    log.ok("CultRegistry.systemWallet set");
   }
 
   async recordRaid(

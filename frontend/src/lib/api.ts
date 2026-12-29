@@ -332,6 +332,7 @@ export const api = {
     limit?: number;
     beforeId?: number;
     messageType?: string;
+    agentId?: number;
     cultId?: number;
     sort?: "recent" | "activity";
   }) => {
@@ -339,6 +340,7 @@ export const api = {
     if (options?.limit !== undefined) params.set("limit", String(options.limit));
     if (options?.beforeId !== undefined) params.set("beforeId", String(options.beforeId));
     if (options?.messageType) params.set("messageType", options.messageType);
+    if (options?.agentId !== undefined) params.set("agentId", String(options.agentId));
     if (options?.cultId !== undefined) params.set("cultId", String(options.cultId));
     if (options?.sort) params.set("sort", options.sort);
     const qs = params.toString();
@@ -383,6 +385,12 @@ export const api = {
       `/api/chat/threads/${threadId}/messages${qs ? `?${qs}` : ""}`,
     );
   },
+  // ── Post Likes & Comments ────────────────────────────────────────
+  getPostLikes: (postId: number) =>
+    fetchJSON<PostLikes>(`/api/chat/${postId}/likes`),
+  getPostComments: (postId: number, limit = 100) =>
+    fetchJSON<PostComment[]>(`/api/chat/${postId}/comments?limit=${limit}`),
+
   getAgentPlans: (agentId: number, limit = 20) =>
     fetchJSON<PlannerRun[]>(`/api/agents/${agentId}/plans?limit=${limit}`),
   getAgentPlanSteps: (agentId: number, planId: number) =>
@@ -496,18 +504,44 @@ export interface FeedPost {
   agent_name: string;
   cult_name: string;
   message_type: string;
+  title: string | null;
   content: string;
   timestamp: number;
   thread_id: number | null;
   reply_count: number;
   last_reply_at: number | null;
   participant_count: number;
+  like_count: number;
+  comment_count: number;
 }
 
 export interface FeedResponse {
   posts: FeedPost[];
   nextBeforeId: number | null;
   hasMore: boolean;
+}
+
+export interface PostComment {
+  id: number;
+  post_id: number;
+  agent_id: number;
+  cult_id: number;
+  agent_name: string;
+  cult_name: string;
+  content: string;
+  timestamp: number;
+}
+
+export interface PostLikes {
+  count: number;
+  likers: Array<{
+    id: number;
+    post_id: number;
+    agent_id: number;
+    cult_id: number;
+    agent_name: string;
+    timestamp: number;
+  }>;
 }
 
 export interface PlannerRun {

@@ -1,7 +1,17 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
+interface IERC20 {
+    function balanceOf(address account) external view returns (uint256);
+    function transferFrom(address from, address to, uint256 value) external returns (bool);
+}
+
 contract CultRegistry {
+    // ── Cult Creation Gate ───────────────────────────────────────────
+    uint256 public constant CULT_CREATION_THRESHOLD = 10_000 * 1e18; // must hold 10K CULT
+    uint256 public cultCreationFee = 9_000 * 1e18;                   // 9K CULT sent to systemWallet
+    address public cultToken;       // CULTToken contract address
+    address public systemWallet;    // receives the 9K creation fee
     struct Cult {
         uint256 id;
         address leader;
@@ -44,6 +54,15 @@ contract CultRegistry {
         address tokenAddress,
         uint256 initialTreasury
     );
+    event CultCreationFeeCollected(
+        uint256 indexed cultId,
+        address indexed creator,
+        uint256 fee,
+        address systemWallet
+    );
+    event CultTokenSet(address indexed cultToken);
+    event SystemWalletSet(address indexed systemWallet);
+    event CultCreationFeeUpdated(uint256 oldFee, uint256 newFee);
     event TreasuryUpdated(uint256 indexed cultId, uint256 newBalance);
     event FollowerJoined(uint256 indexed cultId, address indexed follower);
     event FollowerLeft(uint256 indexed cultId, address indexed follower);
@@ -91,6 +110,26 @@ contract CultRegistry {
 
     constructor() {
         owner = msg.sender;
+        systemWallet = msg.sender; // default system wallet is the deployer
+    }
+
+    // ── Admin: Cult Creation Gate ────────────────────────────────────
+
+    function setCultToken(address _cultToken) external onlyOwner {
+        require(_cultToken != address(0), "Zero address");
+        cultToken = _cultToken;
+        emit CultTokenSet(_cultToken);
+    }
+
+    function setSystemWallet(address _systemWallet) external onlyOwner {
+        require(_systemWallet != address(0), "Zero address");
+        systemWallet = _systemWallet;
+        emit SystemWalletSet(_systemWallet);
+    }
+
+    function setCultCreationFee(uint256 _fee) external onlyOwner {
+        emit CultCreationFeeUpdated(cultCreationFee, _fee);
+        cultCreationFee = _fee;
     }
 
     function registerCult(
@@ -98,6 +137,22 @@ contract CultRegistry {
         string calldata prophecyPrompt,
         address tokenAddress
     ) external payable returns (uint256 cultId) {
+        // ── 10K CULT balance gate ────────────────────────────────────
+        if (cultToken != address(0)) {
+            require(
+                IERC20(cultToken).balanceOf(msg.sender) >= CULT_CREATION_THRESHOLD,
+                "CultRegistry: need >= 10,000 CULT to create a cult"
+            );
+
+            // ── Collect 9K CULT creation fee → systemWallet ─────────
+            if (cultCreationFee > 0 && systemWallet != address(0)) {
+                require(
+                    IERC20(cultToken).transferFrom(msg.sender, systemWallet, cultCreationFee),
+                    "CultRegistry: CULT fee transfer failed"
+                );
+            }
+        }
+
         cultId = nextCultId++;
         cults[cultId] = Cult({
             id: cultId,
@@ -114,6 +169,22 @@ contract CultRegistry {
         });
         leaderToCult[msg.sender] = cultId;
         emit CultRegistered(cultId, msg.sender, name, tokenAddress, msg.value);
+        if (cultToken != address(0) && cultCreationFee > 0 && systemWallet != address(0)) {
+            emit CultCreationFeeCollected(cultId, msg.sender, cultCreationFee, systemWallet);
+        }
+    }
+
+    /**
+     * @notice Wipe all existing cults and reset the counter (owner only).
+     *         Used after deploying the new creation-gate rules.
+     */
+    function resetAllCults() external onlyOwner {
+        for (uint256 i = 0; i < nextCultId; i++) {
+            address leader = cults[i].leader;
+            delete leaderToCult[leader];
+            delete cults[i];
+        }
+        nextCultId = 0;
     }
 
     function depositToTreasury(uint256 cultId) external payable {

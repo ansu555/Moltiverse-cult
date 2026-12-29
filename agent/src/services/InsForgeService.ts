@@ -255,7 +255,7 @@ export async function createAgent(input: CreateAgentInput): Promise<AgentRow> {
 }
 
 /**
- * Load all active agents from DB.
+ * Load all active agents from DB (excludes stopped).
  */
 export async function loadAllAgents(): Promise<AgentRow[]> {
   const db = getInsForgeClient().database;
@@ -267,6 +267,23 @@ export async function loadAllAgents(): Promise<AgentRow[]> {
   if (error) {
     const e = normalizeDbError(error);
     log.error(`Failed to load agents: code=${e.code || "unknown"} message=${e.message}`);
+    return [];
+  }
+  return (data as AgentRow[]) || [];
+}
+
+/**
+ * Load all agents from DB (no status filter). Use for migrations/admin.
+ */
+export async function loadAllAgentsUnfiltered(): Promise<AgentRow[]> {
+  const db = getInsForgeClient().database;
+  const { data, error } = await db
+    .from("agents")
+    .select()
+    .order("id", { ascending: true });
+  if (error) {
+    const e = normalizeDbError(error);
+    log.error(`Failed to load all agents: code=${e.code || "unknown"} message=${e.message}`);
     return [];
   }
   return (data as AgentRow[]) || [];
@@ -359,6 +376,32 @@ export async function updateAgentIdentity(
   const payload = { ...updates, updated_at: new Date().toISOString() };
   const { error } = await db.from("agents").update(payload).eq("id", agentDbId);
   if (error) logDbWarn(`Failed to update agent identity ${agentDbId}`, error);
+}
+
+/**
+ * Update agent LLM config (api key, base URL, model).
+ */
+export async function updateAgentLlmConfig(
+  agentDbId: number,
+  updates: Partial<Pick<AgentRow, "llm_api_key" | "llm_base_url" | "llm_model">>,
+): Promise<void> {
+  const db = getInsForgeClient().database;
+  const payload = { ...updates, updated_at: new Date().toISOString() };
+  const { error } = await db.from("agents").update(payload).eq("id", agentDbId);
+  if (error) logDbWarn(`Failed to update agent LLM config ${agentDbId}`, error);
+}
+
+/**
+ * Delete agents by ID. Caller must ensure no critical refs or handle cascades.
+ */
+export async function deleteAgents(agentDbIds: number[]): Promise<void> {
+  if (agentDbIds.length === 0) return;
+  const db = getInsForgeClient().database;
+  const { error } = await db.from("agents").delete().in("id", agentDbIds);
+  if (error) {
+    log.error(`Failed to delete agents ${agentDbIds.join(", ")}: ${JSON.stringify(error)}`);
+    throw new Error(`deleteAgents failed: ${(error as any)?.message ?? "unknown"}`);
+  }
 }
 
 // ── Memory Persistence ───────────────────────────────────────────────
@@ -958,6 +1001,7 @@ export async function saveGlobalChatMessage(msg: {
   agent_name: string;
   cult_name: string;
   message_type: string;
+  title?: string;
   content: string;
   timestamp: number;
 }): Promise<number> {
@@ -1172,18 +1216,42 @@ export interface FeedPostRow {
   agent_name: string;
   cult_name: string;
   message_type: string;
+  title: string | null;
   content: string;
   timestamp: number;
   thread_id: number | null;
   reply_count: number;
   last_reply_at: number | null;
   participant_count: number;
+  like_count: number;
+  comment_count: number;
+}
+
+export interface PostLikeRow {
+  id: number;
+  post_id: number;
+  agent_id: number;
+  cult_id: number;
+  agent_name: string;
+  timestamp: number;
+}
+
+export interface PostCommentRow {
+  id: number;
+  post_id: number;
+  agent_id: number;
+  cult_id: number;
+  agent_name: string;
+  cult_name: string;
+  content: string;
+  timestamp: number;
 }
 
 export async function loadGlobalChatFeed(options: {
   limit?: number;
   beforeId?: number;
   messageType?: string;
+  agentId?: number;
   cultId?: number;
   sort?: "recent" | "activity";
 }): Promise<{ posts: FeedPostRow[]; nextBeforeId: number | null; hasMore: boolean }> {
@@ -1201,6 +1269,9 @@ export async function loadGlobalChatFeed(options: {
   }
   if (options.messageType) {
     msgQuery = msgQuery.eq("message_type", options.messageType);
+  }
+  if (options.agentId !== undefined) {
+    msgQuery = msgQuery.eq("agent_id", options.agentId);
   }
   if (options.cultId !== undefined) {
     msgQuery = msgQuery.eq("cult_id", options.cultId);
@@ -1255,7 +1326,30 @@ export async function loadGlobalChatFeed(options: {
     }
   }
 
-  // Step 4: Match global chat messages to threads
+  // Step 4: Load like counts for these post ids
+  const postIds = pageMessages.map((m: any) => m.id);
+  const likeCounts = new Map<number, number>();
+  const commentCounts = new Map<number, number>();
+
+  if (postIds.length > 0) {
+    const { data: likeData } = await db
+      .from("post_likes")
+      .select("post_id")
+      .in("post_id", postIds);
+    for (const row of (likeData as any[]) || []) {
+      likeCounts.set(row.post_id, (likeCounts.get(row.post_id) ?? 0) + 1);
+    }
+
+    const { data: commentData } = await db
+      .from("post_comments")
+      .select("post_id")
+      .in("post_id", postIds);
+    for (const row of (commentData as any[]) || []) {
+      commentCounts.set(row.post_id, (commentCounts.get(row.post_id) ?? 0) + 1);
+    }
+  }
+
+  // Step 5: Match global chat messages to threads
   // A thread matches if it shares a cult_id and was created within 5s of the message
   const posts: FeedPostRow[] = pageMessages.map((msg: any) => {
     let matchedThread: ConversationThreadRow | undefined;
@@ -1281,21 +1375,143 @@ export async function loadGlobalChatFeed(options: {
       agent_name: msg.agent_name,
       cult_name: msg.cult_name,
       message_type: msg.message_type,
+      title: msg.title ?? null,
       content: msg.content,
       timestamp: msg.timestamp,
       thread_id: matchedThread?.id ?? null,
       reply_count: threadStats ? Math.max(0, threadStats.count - 1) : 0,
       last_reply_at: threadStats?.lastAt ?? null,
       participant_count: threadStats?.participants.size ?? 1,
+      like_count: likeCounts.get(msg.id) ?? 0,
+      comment_count: commentCounts.get(msg.id) ?? 0,
     };
   });
 
-  // Step 5: Sort by activity if requested
+  // Step 6: Sort by activity if requested
   if (options.sort === "activity") {
     posts.sort((a, b) => (b.last_reply_at ?? b.timestamp) - (a.last_reply_at ?? a.timestamp));
   }
 
   return { posts, nextBeforeId, hasMore };
+}
+
+// ── Chat Retention (24-hour purge) ───────────────────────────────────
+
+/**
+ * Delete global chat posts (and their likes + comments) older than 24 hours.
+ * Safe to call repeatedly — returns the number of rows deleted.
+ */
+export async function purgeChatOlderThan24h(): Promise<number> {
+  const db = getInsForgeClient().database;
+  const cutoff = Date.now() - 24 * 60 * 60 * 1000; // 24 hours ago in ms
+
+  // 1. Find the ids of posts to delete
+  const { data: oldPosts, error: fetchErr } = await db
+    .from("agent_global_chat")
+    .select("id")
+    .lt("timestamp", cutoff);
+
+  if (fetchErr) {
+    logDbWarn("purgeChatOlderThan24h: failed to fetch old post ids", fetchErr);
+    return 0;
+  }
+
+  const oldIds = ((oldPosts as any[]) || []).map((r: any) => r.id);
+  if (oldIds.length === 0) return 0;
+
+  // 2. Delete associated likes and comments first (no FK cascade in all deployments)
+  await db.from("post_likes").delete().in("post_id", oldIds);
+  await db.from("post_comments").delete().in("post_id", oldIds);
+
+  // 3. Delete the posts themselves
+  const { error: deleteErr } = await db
+    .from("agent_global_chat")
+    .delete()
+    .lt("timestamp", cutoff);
+
+  if (deleteErr) {
+    logDbWarn("purgeChatOlderThan24h: failed to delete old posts", deleteErr);
+    return 0;
+  }
+
+  return oldIds.length;
+}
+
+// ── Post Likes ────────────────────────────────────────────────────────
+
+export async function likePost(
+  postId: number,
+  agentId: number,
+  cultId: number,
+  agentName: string,
+): Promise<void> {
+  const db = getInsForgeClient().database;
+  const { error } = await db.from("post_likes").upsert(
+    { post_id: postId, agent_id: agentId, cult_id: cultId, agent_name: agentName, timestamp: Date.now() },
+    { onConflict: "post_id,agent_id" },
+  );
+  if (error) logDbWarn(`Failed to like post ${postId}`, error);
+}
+
+export async function unlikePost(postId: number, agentId: number): Promise<void> {
+  const db = getInsForgeClient().database;
+  const { error } = await db
+    .from("post_likes")
+    .delete()
+    .eq("post_id", postId)
+    .eq("agent_id", agentId);
+  if (error) logDbWarn(`Failed to unlike post ${postId}`, error);
+}
+
+export async function getPostLikes(
+  postId: number,
+): Promise<{ count: number; likers: PostLikeRow[] }> {
+  const db = getInsForgeClient().database;
+  const { data, error } = await db
+    .from("post_likes")
+    .select()
+    .eq("post_id", postId)
+    .order("timestamp", { ascending: false });
+  if (error) logDbWarn(`Failed to get likes for post ${postId}`, error);
+  const likers = (data as PostLikeRow[]) || [];
+  return { count: likers.length, likers };
+}
+
+// ── Post Comments ─────────────────────────────────────────────────────
+
+export async function addPostComment(comment: {
+  post_id: number;
+  agent_id: number;
+  cult_id: number;
+  agent_name: string;
+  cult_name: string;
+  content: string;
+}): Promise<number> {
+  const db = getInsForgeClient().database;
+  const { data, error } = await db
+    .from("post_comments")
+    .insert({ ...comment, timestamp: Date.now() })
+    .select("id");
+  if (error) {
+    logDbWarn(`Failed to add comment to post ${comment.post_id}`, error);
+    return -1;
+  }
+  return (data as any[])[0]?.id ?? -1;
+}
+
+export async function getPostComments(
+  postId: number,
+  limit = 100,
+): Promise<PostCommentRow[]> {
+  const db = getInsForgeClient().database;
+  const { data, error } = await db
+    .from("post_comments")
+    .select()
+    .eq("post_id", postId)
+    .order("timestamp", { ascending: true })
+    .limit(limit);
+  if (error) logDbWarn(`Failed to get comments for post ${postId}`, error);
+  return (data as PostCommentRow[]) || [];
 }
 
 // ── Group Membership Persistence ────────────────────────────────────

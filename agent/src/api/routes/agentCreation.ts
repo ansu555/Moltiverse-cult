@@ -391,8 +391,16 @@ export function agentCreationRoutes(orchestrator: AgentOrchestrator): Router {
 
       // Ownership check: owner_id must match the requesting wallet
       if (!row.owner_id || row.owner_id.toLowerCase() !== ownerAddress.toLowerCase()) {
-        return res.status(403).json({ error: "Not the owner of this agent" });
+        log.warn(
+          `Withdrawal denied for agent ${agentId}: owner_id=${row.owner_id}, requesting=${ownerAddress}`,
+        );
+        return res.status(403).json({
+          error: `Only the agent owner can withdraw. Owner: ${row.owner_id?.slice(0, 6)}...${row.owner_id?.slice(-4)}`,
+        });
       }
+
+      log.info(`Withdrawal initiated for agent ${agentId} by owner ${ownerAddress}`);
+
 
       if (!config.cultTokenAddress) {
         return res.status(400).json({ error: "$CULT token not configured" });
@@ -412,6 +420,35 @@ export function agentCreationRoutes(orchestrator: AgentOrchestrator): Router {
           available: ethers.formatEther(balance),
           requested: amount,
         });
+      }
+
+      // Check if agent wallet has enough gas (MON) for the transaction
+      const agentMonBalance = await provider.getBalance(row.wallet_address);
+      const requiredGas = ethers.parseEther("0.01"); // Minimum gas needed for transfer (increased)
+
+      if (agentMonBalance < requiredGas) {
+        log.info(
+          `Agent wallet ${row.wallet_address} has insufficient gas (${ethers.formatEther(agentMonBalance)} MON), funding from deployer...`,
+        );
+
+        // Fund the agent wallet with gas from the deployer wallet
+        const deployerWallet = new ethers.Wallet(config.privateKey, provider);
+        const gasAmount = ethers.parseEther("0.02"); // Send more for safety (increased from 0.002 to 0.02)
+
+        try {
+          const fundTx = await deployerWallet.sendTransaction({
+            to: row.wallet_address,
+            value: gasAmount,
+          });
+          await fundTx.wait();
+          log.info(`Funded agent wallet with ${ethers.formatEther(gasAmount)} MON (tx: ${fundTx.hash})`);
+        } catch (fundError: any) {
+          log.error(`Failed to fund agent wallet: ${fundError.message}`);
+          return res.status(500).json({
+            error: "Agent wallet has insufficient gas and auto-funding failed. Please fund the agent wallet manually.",
+            details: fundError.message,
+          });
+        }
       }
 
       const tx = await token.transfer(ownerAddress, amountWei);

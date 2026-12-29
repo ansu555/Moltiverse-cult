@@ -52,7 +52,14 @@ export function WithdrawPanel({ agentId, agentName }: WithdrawPanelProps) {
       setTxHash(result.txHash);
       setAmount("");
     } catch (err: any) {
-      setError(err.message || "Withdrawal failed");
+      const errorMsg = err.message || "Withdrawal failed";
+      if (errorMsg.includes("insufficient balance") || errorMsg.includes("Signer had insufficient balance")) {
+        setError("Agent wallet needs gas (MON) for transaction. Auto-funding failed. Please contact support.");
+      } else if (errorMsg.includes("Not the owner")) {
+        setError("Only the agent owner can withdraw funds from this wallet.");
+      } else {
+        setError(errorMsg);
+      }
     } finally {
       setWithdrawing(false);
     }

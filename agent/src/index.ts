@@ -3,6 +3,7 @@ import { config } from "./config.js";
 import { AgentOrchestrator } from "./core/AgentOrchestrator.js";
 import { startApiServer, stateStore, broadcastEvent } from "./api/server.js";
 import { createLogger } from "./utils/logger.js";
+import { purgeChatOlderThan24h } from "./services/InsForgeService.js";
 
 const log = createLogger("Main");
 
@@ -33,6 +34,17 @@ async function main() {
   setInterval(() => {
     syncStateFromOrchestrator(orchestrator);
   }, 3000);
+
+  // Purge chat messages older than 24 hours — run at startup then every hour
+  const runChatPurge = () => {
+    purgeChatOlderThan24h()
+      .then((n) => {
+        if (n > 0) log.info(`Chat purge: removed ${n} posts older than 24h`);
+      })
+      .catch((err) => log.errorWithContext("Chat purge failed", err));
+  };
+  runChatPurge();
+  setInterval(runChatPurge, 60 * 60 * 1000); // every 1 hour
 
   await orchestrator.startAll();
 

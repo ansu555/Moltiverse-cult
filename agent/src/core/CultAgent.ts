@@ -1248,6 +1248,28 @@ export class CultAgent {
       return;
     }
 
+    // ── 10K CULT gate check ─────────────────────────────────────────
+    // The contract enforces this on-chain, but we do a pre-flight here
+    // to give a clear log message and avoid wasting gas on a doomed tx.
+    if (config.cultTokenAddress) {
+      const CULT_THRESHOLD = 10_000;
+      const cultBal = await this.contractService.getCultTokenBalance(
+        this.contractService.address,
+      ).catch(() => 0);
+
+      if (cultBal < CULT_THRESHOLD) {
+        this.state.lastAction = `ungrouped: need >= 10,000 CULT to create a cult (have ${cultBal.toFixed(2)})`;
+        this.log.warn(
+          `Cult creation skipped: wallet has ${cultBal.toFixed(2)} CULT, need >= ${CULT_THRESHOLD}`,
+        );
+        return;
+      }
+
+      this.log.info(
+        `✅ CULT balance check passed: ${cultBal.toFixed(2)} CULT (threshold: ${CULT_THRESHOLD}) — 9K fee will be collected on-chain`,
+      );
+    }
+
     await this.initialize(config.cultTokenAddress || ethers.ZeroAddress);
     await this.groupGovernanceService.ensureMembership(
       this.agentDbId,

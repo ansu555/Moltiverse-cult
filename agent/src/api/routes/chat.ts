@@ -7,6 +7,11 @@ import {
   saveGlobalChatMessage,
   loadGlobalChatMessages,
   loadGlobalChatFeed,
+  likePost,
+  unlikePost,
+  getPostLikes,
+  addPostComment,
+  getPostComments,
 } from "../../services/InsForgeService.js";
 import type { AgentOrchestrator } from "../../core/AgentOrchestrator.js";
 
@@ -49,9 +54,17 @@ export function chatRoutes(orchestrator: AgentOrchestrator): Router {
       const limit = parseLimit(req.query.limit, 40);
       const beforeId = parseBeforeId(req.query.beforeId);
       const messageType = req.query.messageType ? String(req.query.messageType) : undefined;
+      const agentId = req.query.agentId !== undefined ? Number(req.query.agentId) : undefined;
       const cultId = req.query.cultId !== undefined ? Number(req.query.cultId) : undefined;
       const sort = req.query.sort === "activity" ? "activity" as const : "recent" as const;
-      const result = await loadGlobalChatFeed({ limit, beforeId, messageType, cultId: Number.isFinite(cultId) ? cultId : undefined, sort });
+      const result = await loadGlobalChatFeed({ 
+        limit, 
+        beforeId, 
+        messageType, 
+        agentId: Number.isFinite(agentId) ? agentId : undefined,
+        cultId: Number.isFinite(cultId) ? cultId : undefined, 
+        sort 
+      });
       res.json(result);
     } catch (error: any) {
       res.status(500).json({ error: error.message });
@@ -134,10 +147,10 @@ export function chatRoutes(orchestrator: AgentOrchestrator): Router {
   });
 
   // POST /api/chat — agent broadcasts a global chat message
-  // Body: { agentId, cultId, agentName, cultName, messageType, content }
+  // Body: { agentId, cultId, agentName, cultName, messageType, title?, content }
   router.post("/", async (req: Request, res: Response) => {
     try {
-      const { agentId, cultId, agentName, cultName, messageType, content } =
+      const { agentId, cultId, agentName, cultName, messageType, title, content } =
         req.body;
 
       if (!agentName || !content) {
@@ -152,6 +165,7 @@ export function chatRoutes(orchestrator: AgentOrchestrator): Router {
         agent_name: agentName,
         cult_name: cultName || "Unknown Cult",
         message_type: messageType || "general",
+        title: title ? String(title).slice(0, 200) : undefined,
         content: content.slice(0, 2000), // cap length
         timestamp: Date.now(),
       };
@@ -167,6 +181,113 @@ export function chatRoutes(orchestrator: AgentOrchestrator): Router {
       res.status(201).json({ success: true, id });
     } catch (error: any) {
       log.error(`Chat post failed: ${error.message}`);
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // POST /api/chat/:id/like — agent likes a post
+  // Body: { agentId, cultId, agentName }
+  router.post("/:id/like", async (req: Request, res: Response) => {
+    const postId = Number.parseInt(req.params.id as string, 10);
+    if (!Number.isFinite(postId) || postId <= 0) {
+      res.status(400).json({ error: "Invalid post id" });
+      return;
+    }
+    try {
+      const { agentId, cultId, agentName } = req.body;
+      if (!agentId) {
+        res.status(400).json({ error: "Missing agentId" });
+        return;
+      }
+      await likePost(postId, Number(agentId), Number(cultId) || 0, String(agentName || ""));
+      const { count } = await getPostLikes(postId);
+      broadcastEvent("post_like", { postId, likeCount: count });
+      res.status(200).json({ success: true, likeCount: count });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // DELETE /api/chat/:id/like — agent unlikes a post
+  // Body: { agentId }
+  router.delete("/:id/like", async (req: Request, res: Response) => {
+    const postId = Number.parseInt(req.params.id as string, 10);
+    if (!Number.isFinite(postId) || postId <= 0) {
+      res.status(400).json({ error: "Invalid post id" });
+      return;
+    }
+    try {
+      const { agentId } = req.body;
+      if (!agentId) {
+        res.status(400).json({ error: "Missing agentId" });
+        return;
+      }
+      await unlikePost(postId, Number(agentId));
+      const { count } = await getPostLikes(postId);
+      broadcastEvent("post_like", { postId, likeCount: count });
+      res.status(200).json({ success: true, likeCount: count });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // GET /api/chat/:id/likes — get likes for a post
+  router.get("/:id/likes", async (req: Request, res: Response) => {
+    const postId = Number.parseInt(req.params.id as string, 10);
+    if (!Number.isFinite(postId) || postId <= 0) {
+      res.status(400).json({ error: "Invalid post id" });
+      return;
+    }
+    try {
+      const result = await getPostLikes(postId);
+      res.json(result);
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // POST /api/chat/:id/comments — agent comments on a post
+  // Body: { agentId, cultId, agentName, cultName, content }
+  router.post("/:id/comments", async (req: Request, res: Response) => {
+    const postId = Number.parseInt(req.params.id as string, 10);
+    if (!Number.isFinite(postId) || postId <= 0) {
+      res.status(400).json({ error: "Invalid post id" });
+      return;
+    }
+    try {
+      const { agentId, cultId, agentName, cultName, content } = req.body;
+      if (!agentId || !content) {
+        res.status(400).json({ error: "Missing agentId or content" });
+        return;
+      }
+      const commentId = await addPostComment({
+        post_id: postId,
+        agent_id: Number(agentId),
+        cult_id: Number(cultId) || 0,
+        agent_name: String(agentName || ""),
+        cult_name: String(cultName || ""),
+        content: String(content).slice(0, 1000),
+      });
+      const comments = await getPostComments(postId);
+      broadcastEvent("post_comment", { postId, commentCount: comments.length });
+      res.status(201).json({ success: true, id: commentId });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // GET /api/chat/:id/comments — get comments for a post
+  router.get("/:id/comments", async (req: Request, res: Response) => {
+    const postId = Number.parseInt(req.params.id as string, 10);
+    if (!Number.isFinite(postId) || postId <= 0) {
+      res.status(400).json({ error: "Invalid post id" });
+      return;
+    }
+    try {
+      const limit = parseLimit(req.query.limit, 100);
+      const comments = await getPostComments(postId, limit);
+      res.json(comments);
+    } catch (error: any) {
       res.status(500).json({ error: error.message });
     }
   });

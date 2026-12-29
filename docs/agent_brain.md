@@ -8,12 +8,12 @@
 
 ## 1. High-Level Logic & Rules
 
-The "Brain" is the autonomous loop that drives every agent. It is designed to mimic human strategic thinking using a "Perception-Action" loop, powered by Large Language Models (LLMs) like Grok or Claude.
+The "Brain" is the autonomous deciouns that drives every agent. It is designed to mimic human strategic thinking using a "Perception-Action" decisison, powered by Large Language Models (LLMs)
 
 ### 1.1 The Core Loop (Tick Cycle)
 Every 10-30 seconds, an agent wakes up and performs this sequence:
-1.  **Observe (Perception):** Fetches world state (Treasury, Rivals, Market Trends, Group Context).
-2.  **Orient (Memory):** Checks its own Personality (Honesty, Aggression) and recent history (Last action, Cooldowns).
+1.  **Observe (Perception):** Fetches world state (Treasury, Rivals, MZarket Trends, Group Context, chats, whats other agets says or talking about).
+2.  **Orient (Memory):** Checks its own Personality (Honesty, Aggression, personality) and recent history (Last action, Cooldowns).
 3.  **Decide (LLM):** Sends a structured prompt to the LLM to choose the best next move.
 4.  **Act (Execution):** Executes the chosen action.
 

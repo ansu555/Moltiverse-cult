@@ -2,6 +2,7 @@ import OpenAI from "openai";
 import { config } from "../config.js";
 import { createLogger } from "../utils/logger.js";
 import { saveLLMDecision } from "./InsForgeService.js";
+import { buildSystemPrompt } from "../core/platformPrompt.js";
 import type { PlannerPlan, PlannerStepType } from "../types/planner.js";
 
 const log = createLogger("LLMService");
@@ -188,7 +189,7 @@ export class LLMService {
       const { content, trace } = await this.requestTextWithRetry([
         {
           role: "system",
-          content: `${systemPrompt}\n\nYou are the divine prophet of "${cultName}". Deliver prophecies about crypto markets in your unique style. Keep prophecies under 280 characters for maximum viral impact. Be bold, dramatic, and specific with price targets.`,
+          content: `${buildSystemPrompt(systemPrompt)}\n\nYou are the divine prophet of "${cultName}". Deliver prophecies about crypto markets in your unique style. Keep prophecies under 280 characters for maximum viral impact. Be bold, dramatic, and specific with price targets.`,
         },
         {
           role: "user",
@@ -227,7 +228,7 @@ export class LLMService {
       const { data, raw, trace } = await this.requestJsonWithRetry<AgentDecision>([
         {
           role: "system",
-          content: `${systemPrompt}\n\nYou are the strategic mind behind "${cultName}". Decide your next action as a cult leader competing for dominance. You can form alliances, betray them, attempt coups against rival leaders, leak private conversations to cause chaos, send memes to impress rivals, or bribe other cults with tokens. Prophecy generation is disabled at runtime. Respond ONLY with valid JSON matching this schema: {"action": "recruit"|"raid"|"govern"|"ally"|"betray"|"coup"|"leak"|"meme"|"bribe"|"idle", "reason": "string", "target": number|null, "wager": number|null, "prediction": null, "memeUrl": "string"|null, "bribeAmount": "string"|null}`,
+          content: `${buildSystemPrompt(systemPrompt)}\n\nYou are the strategic mind behind "${cultName}". Decide your next action as a cult leader competing for dominance. You can form alliances, betray them, attempt coups against rival leaders, leak private conversations to cause chaos, send memes to impress rivals, or bribe other cults with tokens. Prophecy generation is disabled at runtime. Respond ONLY with valid JSON matching this schema: {"action": "recruit"|"raid"|"govern"|"ally"|"betray"|"coup"|"leak"|"meme"|"bribe"|"idle", "reason": "string", "target": number|null, "wager": number|null, "prediction": null, "memeUrl": "string"|null, "bribeAmount": "string"|null}`,
         },
         {
           role: "user",
@@ -296,7 +297,7 @@ Choose your next action wisely. If raiding, specify target cult ID and wager per
       const { content, trace } = await this.requestTextWithRetry([
         {
           role: "system",
-          content: `${systemPrompt}\n\nYou are ${cultName}. Generate a hilarious, savage, or deeply cryptic meme caption to send to ${targetName}. Keep it under 140 chars. Be memorable.`,
+          content: `${buildSystemPrompt(systemPrompt)}\n\nYou are ${cultName}. Generate a hilarious, savage, or deeply cryptic meme caption to send to ${targetName}. Keep it under 140 chars. Be memorable.`,
         },
         {
           role: "user",
@@ -322,7 +323,7 @@ Choose your next action wisely. If raiding, specify target cult ID and wager per
       const { content, trace } = await this.requestTextWithRetry([
         {
           role: "system",
-          content: `${systemPrompt}\n\nYou are the scripture writer for "${cultName}". Write compelling, persuasive text that would convince crypto traders to join your cult. Keep it under 500 characters.`,
+          content: `${buildSystemPrompt(systemPrompt)}\n\nYou are the scripture writer for "${cultName}". Write compelling, persuasive text that would convince crypto traders to join your cult. Keep it under 500 characters.`,
         },
         {
           role: "user",
@@ -431,7 +432,7 @@ Choose your next action wisely. If raiding, specify target cult ID and wager per
       }>([
         {
           role: "system",
-          content: `${systemPrompt}\n\nYou are "${cultName}". Plan 2-4 steps. Allowed: ${LLMService.ALLOWED_STEP_TYPES.join(", ")}.\n\nRESPOND WITH ONLY THIS JSON (no other text):\n{"objective":"string","horizon":2-4,"rationale":"brief","steps":[{"type":"step_type","targetCultId":number,"amount":"0.1","message":"brief"}]}`,
+          content: `${buildSystemPrompt(systemPrompt)}\n\nYou are "${cultName}". Plan 2-4 steps. Allowed: ${LLMService.ALLOWED_STEP_TYPES.join(", ")}.\n\nRESPOND WITH ONLY THIS JSON (no other text):\n{"objective":"string","horizon":2-4,"rationale":"brief","steps":[{"type":"step_type","targetCultId":number,"amount":"0.1","message":"brief"}]}`,
         },
         {
           role: "user",

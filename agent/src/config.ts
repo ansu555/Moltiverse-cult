@@ -46,6 +46,10 @@ export const config = {
   // Token
   cultTokenAddress: process.env.CULT_TOKEN_ADDRESS || "",
 
+  // System wallet — receives the 9K CULT cult-creation fee.
+  // Falls back to the deployer wallet (derived from PRIVATE_KEY) if not explicitly set.
+  systemWalletAddress: process.env.SYSTEM_WALLET_ADDRESS || "",
+
   // InsForge Backend (persistent storage)
   insforgeBaseUrl: process.env.INSFORGE_BASE_URL || "https://3wcyg4ax.us-east.insforge.app",
   insforgeAnonKey: process.env.INSFORGE_ANON_KEY || DEFAULT_INSFORGE_ANON_KEY,
@@ -64,7 +68,19 @@ export const config = {
 
 // CultRegistry ABI - only the functions we use
 export const CULT_REGISTRY_ABI = [
+  // Cult creation (gated: must hold 10K CULT, pays 9K fee to systemWallet)
   "function registerCult(string name, string prophecyPrompt, address tokenAddress) payable returns (uint256)",
+  // Admin: cult creation gate config
+  "function setCultToken(address _cultToken)",
+  "function setSystemWallet(address _systemWallet)",
+  "function setCultCreationFee(uint256 _fee)",
+  "function resetAllCults()",
+  // Read: creation gate state
+  "function CULT_CREATION_THRESHOLD() view returns (uint256)",
+  "function cultCreationFee() view returns (uint256)",
+  "function cultToken() view returns (address)",
+  "function systemWallet() view returns (address)",
+  // Core ops
   "function depositToTreasury(uint256 cultId) payable",
   "function joinCult(uint256 cultId)",
   "function recordRecruitment(uint256 cultId, uint256 count)",
@@ -78,6 +94,7 @@ export const CULT_REGISTRY_ABI = [
   "function totalRaids() view returns (uint256)",
   "function recordDefection(uint256 fromCultId, uint256 toCultId, uint256 count, bytes32 reasonHash)",
   "event CultRegistered(uint256 indexed cultId, address indexed leader, string name, address tokenAddress, uint256 initialTreasury)",
+  "event CultCreationFeeCollected(uint256 indexed cultId, address indexed creator, uint256 fee, address systemWallet)",
   "event RaidResult(uint256 indexed attackerId, uint256 indexed defenderId, bool attackerWon, uint256 amount, uint256 timestamp)",
   "event ProphecyCreated(uint256 indexed prophecyId, uint256 indexed cultId, bytes32 predictionHash, uint256 targetTimestamp)",
   "event ProphecyResolved(uint256 indexed prophecyId, uint256 indexed cultId, bool correct, uint256 treasuryMultiplier)",

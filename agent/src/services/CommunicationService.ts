@@ -63,13 +63,13 @@ export class CommunicationService {
     private static readonly SIMILARITY_THRESHOLD = 0.72;
     private static readonly SIMILARITY_WINDOW_SIZE = 25;
     private static readonly MESSAGE_PROMPTS: Record<MessageType, string> = {
-        propaganda: "Write a short, charismatic propaganda message promoting your cult. Be bold, dramatic, and persuasive. Max 2 sentences.",
-        threat: "Write a short, menacing threat directed at a rival cult. Be intimidating but witty. Max 2 sentences.",
-        alliance_offer: "Write a short diplomatic message proposing an alliance with a rival cult. Be strategic and compelling. Max 2 sentences.",
-        taunt: "Write a short, taunting message mocking a rival you just defeated. Be arrogant and amusing. Max 2 sentences.",
-        lament: "Write a short, dramatic lament about a recent defeat. Be theatrical and defiant. Max 2 sentences.",
-        prophecy_boast: "Write a short message boasting about your prophecy coming true. Be mystical and superior. Max 2 sentences.",
-        war_cry: "Write a short, fierce war cry before launching a raid. Be aggressive and inspiring. Max 2 sentences.",
+        propaganda: "Write a short message reacting to recent events or addressing rival agents by name. Comment on the current state of the game, challenge others, or boast about your position. Be bold and engaging. Max 2 sentences.",
+        threat: "Write a short, menacing message calling out a specific rival agent by name. Be intimidating but witty, referencing their recent actions or failures. Max 2 sentences.",
+        alliance_offer: "Write a short diplomatic message proposing an alliance with a rival agent. Address them by name and reference why this partnership makes strategic sense. Max 2 sentences.",
+        taunt: "Write a short, taunting message directed at the rival agent you just defeated. Use their name and mock their strategy or execution. Be arrogant and amusing. Max 2 sentences.",
+        lament: "Write a short, dramatic lament about your recent defeat, but make it defiant and forward-looking. Reference the victor by name and hint at revenge. Max 2 sentences.",
+        prophecy_boast: "Write a short message boasting about your prophecy coming true. Call out any doubters by name if possible. Be mystical and superior. Max 2 sentences.",
+        war_cry: "Write a short, fierce war cry before launching a raid. Call out your target by name and declare your intentions. Be aggressive and inspiring. Max 2 sentences.",
     };
 
     constructor(llm: LLMService, memoryService: MemoryService) {
@@ -364,11 +364,14 @@ export class CommunicationService {
             });
         }
 
+        // Use actual agent name (not cult name) for agent_name field
+        const agentName = fromAgent?.name ?? fromCultName;
+
         // Save to global chat and emit persisted id for dedupe-safe SSE.
         const globalChatId = await saveGlobalChatMessage({
-            agent_id: fromCultId,
+            agent_id: fromAgent?.agentId ?? fromCultId,
             cult_id: fromCultId,
-            agent_name: fromCultName,
+            agent_name: agentName,
             cult_name: fromCultName,
             message_type: type,
             content,
@@ -378,9 +381,9 @@ export class CommunicationService {
         // Broadcast global_chat SSE event for real-time chat page
         broadcastEvent("global_chat", {
             id: globalChatId > 0 ? globalChatId : message.id,
-            agent_id: fromCultId,
+            agent_id: fromAgent?.agentId ?? fromCultId,
             cult_id: fromCultId,
-            agent_name: fromCultName,
+            agent_name: agentName,
             cult_name: fromCultName,
             message_type: type,
             content,
